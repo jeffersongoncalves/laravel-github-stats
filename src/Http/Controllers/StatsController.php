@@ -210,55 +210,81 @@ class StatsController extends Controller
         ));
 
         $svg = $this->github->rememberSvg($this->buildSvgCacheKey($card, $request), function () use ($theme, $hideBorder, $hiddenLangs, $width, $rows) {
-            $stats = $this->github->getStats();
-            $activity = $this->github->getActivity();
-            $rank = $this->github->rank($stats);
+            $layout = $this->layoutBlocks($rows, $width);
+            $names = array_column($layout['blocks'], 'name');
+            $needs = fn (string ...$blocks) => array_intersect($blocks, $names) !== [];
 
-            $languages = array_values(array_filter(
-                $this->github->getLanguages(),
-                fn (array $lang) => ! in_array(strtolower($lang['name']), $hiddenLangs, true),
-            ));
-            $totalSize = array_sum(array_column($languages, 'size'));
-            foreach ($languages as &$lang) {
-                $lang['percentage'] = $totalSize > 0 ? round($lang['size'] / $totalSize * 100, 1) : 0.0;
+            // Only load what the requested blocks render: getStats() pays a
+            // per-year all-time commits query on a cold cache.
+            $stats = $needs('profile', 'dev-score', 'general-stats') ? $this->github->getStats() : null;
+            $activity = $needs('dev-score', 'monthly-chart', 'activity-graph', 'general-stats') ? $this->github->getActivity() : null;
+
+            $data = [
+                ...$layout,
+                'width' => $width,
+                'theme' => $theme,
+                'hide_border' => $hideBorder,
+                'name' => $stats['name'] ?? '',
+                'activity' => $activity,
+                'languages' => $needs('languages') ? $this->visibleLanguages($hiddenLangs) : [],
+            ];
+
+            if ($stats !== null && $activity !== null) {
+                $rank = $this->github->rank($stats);
+
+                $data += [
+                    'rank' => $rank,
+                    'rank_color' => match (true) {
+                        $rank === 'S' => 'fbbf24',
+                        str_starts_with($rank, 'A') => '34d399',
+                        str_starts_with($rank, 'B') => '60a5fa',
+                        default => '9ca3af',
+                    },
+                    'dev_score' => [
+                        ['label' => 'Contribution Days', 'value' => "{$activity['active_days']} days", 'ratio' => $activity['active_days'] / 365, 'color' => '58a6ff'],
+                        ['label' => 'Community Reach', 'value' => number_format($stats['followers']).' followers', 'ratio' => $stats['followers'] / 1000, 'color' => 'f0883e'],
+                        ['label' => 'Repositories', 'value' => number_format($stats['total_repos']).' repos', 'ratio' => $stats['total_repos'] / 50, 'color' => 'd29922'],
+                        ['label' => 'Stars Earned', 'value' => number_format($stats['total_stars']).' stars', 'ratio' => $stats['total_stars'] / 1000, 'color' => '3fb950'],
+                    ],
+                    'general_stats' => [
+                        ['label' => 'Total Stars', 'value' => $stats['total_stars'], 'icon' => 'star'],
+                        ['label' => 'Contributions (1y)', 'value' => $activity['total'], 'icon' => 'activity'],
+                        ['label' => 'Total Commits', 'value' => $stats['total_commits'], 'icon' => 'commit'],
+                        ['label' => 'Total PRs', 'value' => $stats['total_prs'], 'icon' => 'pr'],
+                        ['label' => 'Total Issues', 'value' => $stats['total_issues'], 'icon' => 'issue'],
+                    ],
+                ];
             }
-            unset($lang);
 
             /** @var view-string $view */
             $view = 'github-stats::svg.metrics';
 
-            return view($view, [
-                ...$this->layoutBlocks($rows, $width),
-                'width' => $width,
-                'theme' => $theme,
-                'hide_border' => $hideBorder,
-                'name' => $stats['name'],
-                'languages' => $languages,
-                'activity' => $activity,
-                'rank' => $rank,
-                'rank_color' => match (true) {
-                    $rank === 'S' => 'fbbf24',
-                    str_starts_with($rank, 'A') => '34d399',
-                    str_starts_with($rank, 'B') => '60a5fa',
-                    default => '9ca3af',
-                },
-                'dev_score' => [
-                    ['label' => 'Contribution Days', 'value' => "{$activity['active_days']} days", 'ratio' => $activity['active_days'] / 365, 'color' => '58a6ff'],
-                    ['label' => 'Community Reach', 'value' => number_format($stats['followers']).' followers', 'ratio' => $stats['followers'] / 1000, 'color' => 'f0883e'],
-                    ['label' => 'Repositories', 'value' => number_format($stats['total_repos']).' repos', 'ratio' => $stats['total_repos'] / 50, 'color' => 'd29922'],
-                    ['label' => 'Stars Earned', 'value' => number_format($stats['total_stars']).' stars', 'ratio' => $stats['total_stars'] / 1000, 'color' => '3fb950'],
-                ],
-                'general_stats' => [
-                    ['label' => 'Total Stars', 'value' => $stats['total_stars'], 'icon' => 'star'],
-                    ['label' => 'Contributions (1y)', 'value' => $activity['total'], 'icon' => 'activity'],
-                    ['label' => 'Total Commits', 'value' => $stats['total_commits'], 'icon' => 'commit'],
-                    ['label' => 'Total PRs', 'value' => $stats['total_prs'], 'icon' => 'pr'],
-                    ['label' => 'Total Issues', 'value' => $stats['total_issues'], 'icon' => 'issue'],
-                ],
-            ])->render();
+            return view($view, $data)->render();
         });
 
         return $this->svgResponse($svg);
+    }
+
+    /**
+     * Top languages minus the hidden ones, with percentages renormalized.
+     *
+     * @param  array<int, string>  $hiddenLangs  lowercase names
+     * @return array<int, array{name: string, color: string, size: int, percentage: float}>
+     */
+    protected function visibleLanguages(array $hiddenLangs): array
+    {
+        $languages = array_values(array_filter(
+            $this->github->getLanguages(),
+            fn (array $lang) => ! in_array(strtolower($lang['name']), $hiddenLangs, true),
+        ));
+
+        $totalSize = array_sum(array_column($languages, 'size'));
+        foreach ($languages as &$lang) {
+            $lang['percentage'] = $totalSize > 0 ? round($lang['size'] / $totalSize * 100, 1) : 0.0;
+        }
+        unset($lang);
+
+        return $languages;
     }
 
     /**

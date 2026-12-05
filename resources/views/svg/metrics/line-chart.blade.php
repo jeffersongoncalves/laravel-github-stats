@@ -24,7 +24,7 @@
   <path d="{{ $line }}" fill="none" stroke="#{{ $theme['icon'] }}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
   @foreach($series as $i => $point)
     @if(($n - 1 - $i) % $label_step === 0)
-      @if($dots)
+      @if($dots || $n === 1)
         <circle cx="{{ $points[$i][0] }}" cy="{{ $points[$i][1] }}" r="3.5" fill="#{{ $theme['icon'] }}" stroke="#{{ $theme['bg'] }}" stroke-width="1.5"/>
       @endif
       <text class="muted" x="{{ $points[$i][0] }}" y="{{ $chartHeight + 16 }}" text-anchor="middle">{{ $point['label'] }}</text>

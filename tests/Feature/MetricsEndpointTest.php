@@ -67,6 +67,19 @@ it('returns the standalone block cards', function (string $route, string $title)
     ['activity-graph', 'Contribution Activity'],
 ]);
 
+it('skips the all-time commits queries for activity-only cards', function (string $route) {
+    $this->get("/api/{$route}")->assertOk();
+
+    Http::assertNotSent(fn ($request) => str_contains($request->data()['query'] ?? '', '$from')
+        && str_contains($request->data()['query'] ?? '', 'totalCommitContributions'));
+})->with(['monthly-chart', 'activity-graph']);
+
+it('draws a marker when the chart has a single point', function () {
+    $content = $this->get('/api/monthly-chart')->getContent();
+
+    expect($content)->toContain('<circle')->toContain('Feb &#039;26');
+});
+
 it('derives activity from the last-year calendar', function () {
     $activity = app(GitHubService::class)->getActivity();
 
@@ -85,6 +98,8 @@ it('rates developers by weighted score', function (array $overrides, string $ran
     expect(app(GitHubService::class)->rank($stats))->toBe($rank);
 })->with([
     [[], 'C'],
+    [['total_stars' => 250], 'C'],
+    [['total_stars' => 251], 'C+'],
     [['total_commits' => 100], 'C+'],
     [['total_commits' => 1000], 'A-'],
     [['total_commits' => 1100], 'A'],

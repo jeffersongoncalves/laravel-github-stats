@@ -519,15 +519,16 @@ class GitHubService
      */
     public function rank(array $stats): string
     {
-        $score = $stats['total_commits'] * 0.3
-            + $stats['total_prs'] * 0.25
-            + $stats['total_issues'] * 0.15
-            + $stats['total_reviews'] * 0.1
-            + $stats['total_stars'] * 0.1
-            + $stats['followers'] * 0.1;
+        // Weights 0.3/0.25/0.15/0.1/0.1/0.1 scaled by 20 to stay in integer math.
+        $score = $stats['total_commits'] * 6
+            + $stats['total_prs'] * 5
+            + $stats['total_issues'] * 3
+            + $stats['total_reviews'] * 2
+            + $stats['total_stars'] * 2
+            + $stats['followers'] * 2;
 
         foreach (['S' => 1000, 'A+' => 500, 'A' => 300, 'A-' => 200, 'B+' => 150, 'B' => 100, 'B-' => 50, 'C+' => 25] as $rank => $min) {
-            if ($score > $min) {
+            if ($score > $min * 20) {
                 return $rank;
             }
         }
