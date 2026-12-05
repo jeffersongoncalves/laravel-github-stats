@@ -472,6 +472,70 @@ class GitHubService
     }
 
     /**
+     * Last-year contribution activity, derived from the calendar already
+     * fetched by fetchUserData() (no extra API calls).
+     *
+     * @return array{total: int, active_days: int, monthly: array<int, array{label: string, count: int}>, daily: array<int, array{date: string, label: string, count: int}>}
+     */
+    public function getActivity(): array
+    {
+        return Cache::remember('github:activity', $this->dataTtl, function () {
+            $days = [];
+            foreach ($this->fetchUserData()['contributions']['contributionCalendar']['weeks'] ?? [] as $week) {
+                foreach ($week['contributionDays'] ?? [] as $day) {
+                    $days[$day['date']] = (int) $day['contributionCount'];
+                }
+            }
+            ksort($days);
+
+            $monthly = [];
+            foreach ($days as $date => $count) {
+                $month = Carbon::parse($date)->format("M 'y");
+                $monthly[$month] = ($monthly[$month] ?? 0) + $count;
+            }
+
+            $daily = [];
+            foreach (array_slice($days, -31, preserve_keys: true) as $date => $count) {
+                $daily[] = ['date' => (string) $date, 'label' => Carbon::parse($date)->format('j'), 'count' => $count];
+            }
+
+            return [
+                'total' => array_sum($days),
+                'active_days' => count(array_filter($days)),
+                'monthly' => array_map(
+                    fn (string $label, int $count) => ['label' => $label, 'count' => $count],
+                    array_keys(array_slice($monthly, -10, preserve_keys: true)),
+                    array_slice($monthly, -10),
+                ),
+                'daily' => $daily,
+            ];
+        });
+    }
+
+    /**
+     * Weighted developer rating (S, A+, A, A-, B+, B, B-, C+, C).
+     *
+     * @param  array{total_stars: int, total_commits: int, total_prs: int, total_issues: int, total_reviews: int, followers: int}  $stats
+     */
+    public function rank(array $stats): string
+    {
+        $score = $stats['total_commits'] * 0.3
+            + $stats['total_prs'] * 0.25
+            + $stats['total_issues'] * 0.15
+            + $stats['total_reviews'] * 0.1
+            + $stats['total_stars'] * 0.1
+            + $stats['followers'] * 0.1;
+
+        foreach (['S' => 1000, 'A+' => 500, 'A' => 300, 'A-' => 200, 'B+' => 150, 'B' => 100, 'B-' => 50, 'C+' => 25] as $rank => $min) {
+            if ($score > $min) {
+                return $rank;
+            }
+        }
+
+        return 'C';
+    }
+
+    /**
      * Cache a rendered SVG card while tracking its (parameter dependent) cache
      * key so it can later be invalidated by refreshCache().
      */
@@ -491,6 +555,7 @@ class GitHubService
         Cache::forget('github:languages');
         Cache::forget('github:streak');
         Cache::forget('github:trophies');
+        Cache::forget('github:activity');
 
         $this->forgetSvgCache();
 
@@ -499,6 +564,7 @@ class GitHubService
         $this->getLanguages();
         $this->getStreak();
         $this->getTrophies();
+        $this->getActivity();
 
         Cache::put('github:last_refresh', now()->toIso8601String(), $this->dataTtl);
     }

@@ -23,6 +23,8 @@ Self-hosted Laravel package that serves dynamic SVG cards with your GitHub stati
 - **Top Languages Card** — Horizontal bar chart with top 8 languages
 - **Streak Card** — Current Streak, Longest Streak, Total Contributions
 - **Trophies Card** — Achievement badges with rank levels (S/A/B/C/D)
+- **Metrics Card** — All-in-one dashboard: profile name, developer score, monthly chart, stats with rating (S → C), languages and daily activity graph, each block toggleable
+- **Dev Score / Monthly Chart / Activity Graph Cards** — Each metrics block also served as a standalone card
 - **6 Built-in Themes** — tokyonight, dark, radical, merko, gruvbox, onedark
 - **Custom Colors** — Override any color via query parameters
 - **Aggressive Caching** — Two-layer cache (4h data + 1h SVG)
@@ -91,6 +93,10 @@ return [
 | GET | `/api/top-langs` | Top languages card | SVG |
 | GET | `/api/streak` | Contribution streak card | SVG |
 | GET | `/api/trophies` | Achievement trophies card | SVG |
+| GET | `/api/metrics` | All-in-one metrics card | SVG |
+| GET | `/api/dev-score` | Developer score card | SVG |
+| GET | `/api/monthly-chart` | Monthly contributions chart (last 10 months) | SVG |
+| GET | `/api/activity-graph` | Daily contribution graph (last 31 days) | SVG |
 | GET | `/api/health` | Service health check | JSON |
 
 ### Query Parameters
@@ -107,6 +113,15 @@ return [
 | `column` | auto | `1`–`10` | `/api/trophies` |
 | `no_frame` | `false` | `true`, `false` | `/api/trophies` |
 | `no_bg` | `false` | `true`, `false` | `/api/trophies` |
+| `profile` | `true` | `true`, `false` | `/api/metrics` (name header) |
+| `devscore` | `true` | `true`, `false` | `/api/metrics` (developer score) |
+| `header` | `true` | `true`, `false` | `/api/metrics` (monthly chart) |
+| `stats` | `true` | `true`, `false` | `/api/metrics` (stats + rating) |
+| `languages` | `true` | `true`, `false` | `/api/metrics` (languages) |
+| `graph` | `true` | `true`, `false` | `/api/metrics` (activity graph) |
+| `hide_langs` | empty | Comma-separated names, e.g. `HTML,CSS` | `/api/metrics` |
+
+The rating is a weighted score: commits × 0.3 + PRs × 0.25 + issues × 0.15 + reviews × 0.1 + stars × 0.1 + followers × 0.1, graded `S` (> 1000), `A+` (> 500), `A` (> 300), `A-` (> 200), `B+` (> 150), `B` (> 100), `B-` (> 50), `C+` (> 25) or `C`. Activity blocks use the last-year contribution calendar.
 
 ## Usage in GitHub README
 
@@ -124,6 +139,10 @@ return [
 
 <div align="center">
   <img src="https://stats.yourdomain.com/api/trophies?theme=tokyonight" />
+</div>
+
+<div align="center">
+  <img src="https://stats.yourdomain.com/api/metrics?theme=tokyonight&hide_langs=HTML,CSS" />
 </div>
 ```
 
