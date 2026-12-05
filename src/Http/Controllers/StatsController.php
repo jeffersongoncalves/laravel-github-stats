@@ -119,6 +119,33 @@ class StatsController extends Controller
         return $this->svgResponse($svg);
     }
 
+    public function metrics(Request $request): Response
+    {
+        $show = fn (string $param) => $this->resolveBooleanParam($request, $param, true);
+
+        return $this->renderMetrics($request, 'metrics', 850, [
+            [$show('profile') ? ['profile'] : [], 44],
+            [array_keys(array_filter(['dev-score' => $show('devscore'), 'monthly-chart' => $show('header')])), 178],
+            [array_keys(array_filter(['general-stats' => $show('stats'), 'languages' => $show('languages')])), 200],
+            [$show('graph') ? ['activity-graph'] : [], 180],
+        ]);
+    }
+
+    public function devScore(Request $request): Response
+    {
+        return $this->renderMetrics($request, 'dev-score', 495, [[['dev-score'], 178]]);
+    }
+
+    public function monthlyChart(Request $request): Response
+    {
+        return $this->renderMetrics($request, 'monthly-chart', 495, [[['monthly-chart'], 178]]);
+    }
+
+    public function activityGraph(Request $request): Response
+    {
+        return $this->renderMetrics($request, 'activity-graph', 495, [[['activity-graph'], 180]]);
+    }
+
     public function health(): JsonResponse
     {
         return response()->json([
@@ -163,9 +190,128 @@ class StatsController extends Controller
         return max(1, min(10, (int) $column));
     }
 
-    protected function resolveBooleanParam(Request $request, string $param): bool
+    protected function resolveBooleanParam(Request $request, string $param, bool $default = false): bool
     {
-        return filter_var($request->get($param, false), FILTER_VALIDATE_BOOLEAN);
+        return filter_var($request->get($param, $default), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    /**
+     * Render the block-based metrics card (or a single block of it).
+     *
+     * @param  array<int, array{0: array<int, string>, 1: int}>  $rows  blocks per row, row height
+     */
+    protected function renderMetrics(Request $request, string $card, int $width, array $rows): Response
+    {
+        $theme = $this->resolveTheme($request);
+        $hideBorder = $this->resolveHideBorder($request);
+        $hiddenLangs = array_filter(array_map(
+            fn (string $lang) => strtolower(trim($lang)),
+            explode(',', (string) $request->get('hide_langs', '')),
+        ));
+
+        $svg = $this->github->rememberSvg($this->buildSvgCacheKey($card, $request), function () use ($theme, $hideBorder, $hiddenLangs, $width, $rows) {
+            $layout = $this->layoutBlocks($rows, $width);
+            $names = array_column($layout['blocks'], 'name');
+            $needs = fn (string ...$blocks) => array_intersect($blocks, $names) !== [];
+
+            // Only load what the requested blocks render: getStats() pays a
+            // per-year all-time commits query on a cold cache.
+            $stats = $needs('profile', 'dev-score', 'general-stats') ? $this->github->getStats() : null;
+            $activity = $needs('dev-score', 'monthly-chart', 'activity-graph', 'general-stats') ? $this->github->getActivity() : null;
+
+            $data = [
+                ...$layout,
+                'width' => $width,
+                'theme' => $theme,
+                'hide_border' => $hideBorder,
+                'name' => $stats['name'] ?? '',
+                'activity' => $activity,
+                'languages' => $needs('languages') ? $this->visibleLanguages($hiddenLangs) : [],
+            ];
+
+            if ($stats !== null && $activity !== null) {
+                $rank = $this->github->rank($stats);
+
+                $data += [
+                    'rank' => $rank,
+                    'rank_color' => match (true) {
+                        $rank === 'S' => 'fbbf24',
+                        str_starts_with($rank, 'A') => '34d399',
+                        str_starts_with($rank, 'B') => '60a5fa',
+                        default => '9ca3af',
+                    },
+                    'dev_score' => [
+                        ['label' => 'Contribution Days', 'value' => "{$activity['active_days']} days", 'ratio' => $activity['active_days'] / 365, 'color' => '58a6ff'],
+                        ['label' => 'Community Reach', 'value' => number_format($stats['followers']).' followers', 'ratio' => $stats['followers'] / 1000, 'color' => 'f0883e'],
+                        ['label' => 'Repositories', 'value' => number_format($stats['total_repos']).' repos', 'ratio' => $stats['total_repos'] / 50, 'color' => 'd29922'],
+                        ['label' => 'Stars Earned', 'value' => number_format($stats['total_stars']).' stars', 'ratio' => $stats['total_stars'] / 1000, 'color' => '3fb950'],
+                    ],
+                    'general_stats' => [
+                        ['label' => 'Total Stars', 'value' => $stats['total_stars'], 'icon' => 'star'],
+                        ['label' => 'Contributions (1y)', 'value' => $activity['total'], 'icon' => 'activity'],
+                        ['label' => 'Total Commits', 'value' => $stats['total_commits'], 'icon' => 'commit'],
+                        ['label' => 'Total PRs', 'value' => $stats['total_prs'], 'icon' => 'pr'],
+                        ['label' => 'Total Issues', 'value' => $stats['total_issues'], 'icon' => 'issue'],
+                    ],
+                ];
+            }
+
+            /** @var view-string $view */
+            $view = 'github-stats::svg.metrics';
+
+            return view($view, $data)->render();
+        });
+
+        return $this->svgResponse($svg);
+    }
+
+    /**
+     * Top languages minus the hidden ones, with percentages renormalized.
+     *
+     * @param  array<int, string>  $hiddenLangs  lowercase names
+     * @return array<int, array{name: string, color: string, size: int, percentage: float}>
+     */
+    protected function visibleLanguages(array $hiddenLangs): array
+    {
+        $languages = array_values(array_filter(
+            $this->github->getLanguages(),
+            fn (array $lang) => ! in_array(strtolower($lang['name']), $hiddenLangs, true),
+        ));
+
+        $totalSize = array_sum(array_column($languages, 'size'));
+        foreach ($languages as &$lang) {
+            $lang['percentage'] = $totalSize > 0 ? round($lang['size'] / $totalSize * 100, 1) : 0.0;
+        }
+        unset($lang);
+
+        return $languages;
+    }
+
+    /**
+     * Stack rows top to bottom, splitting each row evenly between its blocks.
+     *
+     * @param  array<int, array{0: array<int, string>, 1: int}>  $rows
+     * @return array{blocks: array<int, array{name: string, x: float, y: int, w: float, h: int}>, height: int}
+     */
+    protected function layoutBlocks(array $rows, int $width): array
+    {
+        $gap = 12;
+        $y = 0;
+        $blocks = [];
+
+        foreach ($rows as [$names, $height]) {
+            if ($names === []) {
+                continue;
+            }
+
+            $blockWidth = ($width - $gap * (count($names) - 1)) / count($names);
+            foreach (array_values($names) as $i => $name) {
+                $blocks[] = ['name' => $name, 'x' => $i * ($blockWidth + $gap), 'y' => $y, 'w' => $blockWidth, 'h' => $height];
+            }
+            $y += $height + $gap;
+        }
+
+        return ['blocks' => $blocks, 'height' => max(1, $y - $gap)];
     }
 
     protected function buildSvgCacheKey(string $card, Request $request): string
@@ -173,6 +319,7 @@ class StatsController extends Controller
         $params = $request->only([
             'theme', 'bg_color', 'title_color', 'text_color', 'icon_color', 'border_color',
             'hide_border', 'column', 'no_frame', 'no_bg',
+            'profile', 'devscore', 'header', 'stats', 'languages', 'graph', 'hide_langs',
         ]);
         $hash = md5(serialize($params));
 

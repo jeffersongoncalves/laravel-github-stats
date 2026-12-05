@@ -99,6 +99,10 @@ Route::group([
     Route::get('/top-langs', [StatsController::class, 'topLangs']);
     Route::get('/streak', [StatsController::class, 'streak']);
     Route::get('/trophies', [StatsController::class, 'trophies']);
+    Route::get('/metrics', [StatsController::class, 'metrics']);         // all-in-one, toggleable blocks
+    Route::get('/dev-score', [StatsController::class, 'devScore']);
+    Route::get('/monthly-chart', [StatsController::class, 'monthlyChart']);
+    Route::get('/activity-graph', [StatsController::class, 'activityGraph']);
     Route::get('/health', [StatsController::class, 'health']);
 });
 ```
@@ -182,7 +186,7 @@ $github->refreshCache();
 php artisan github:refresh
 
 // Cache keys:
-// github:user_stats, github:languages, github:streak, github:trophies
+// github:user_stats, github:languages, github:streak, github:trophies, github:activity
 // github:svg:{card}:{hash} (hash based on theme/color query params)
 // github:last_refresh (ISO 8601 timestamp)
 ```
